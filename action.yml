@@ -25,6 +25,20 @@ inputs:
     required: false
     default: "false"
 
+  hutch-check-caching:
+    description: >-
+      `true` to check, before publishing, that Hutch's configuration accounts for
+      the caching of every file in the directory. Defaults to `false`.
+    required: false
+    default: "false"
+
+  hutch-config:
+    description: >-
+      The path of Hutch's configuration file, for the caching check. Empty for
+      Hutch to use its default. Defaults to empty.
+    required: false
+    default: ""
+
   pull-request:
     description: >-
       The number of the pull request to comment the report on, or `merged` for
@@ -40,7 +54,7 @@ runs:
       id: python
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
-        python-version: ">=3.14"
+        python-version: "3.14"
         update-environment: false
 
     - name: Publish the directory
@@ -49,6 +63,8 @@ runs:
       env:
         DIRECTORY: ${{ inputs.directory }}
         DRY_RUN: ${{ inputs.dry-run }}
+        HUTCH_CHECK_CACHING: ${{ inputs.hutch-check-caching }}
+        HUTCH_CONFIG: ${{ inputs.hutch-config }}
         PYTHON: ${{ steps.python.outputs.python-path }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         WATERSHIPUP_PASSWORD: ${{ inputs.password }}
@@ -71,6 +87,23 @@ runs:
             ;;
         esac
 
+        # As with `dry-run`, so that a typo can't skip the caching check.
+        case $HUTCH_CHECK_CACHING in
+          true)
+            flags+=(--hutch-check-caching)
+            ;;
+          false)
+            if [[ -n $HUTCH_CONFIG ]]; then
+              echo "::error::hutch-config needs hutch-check-caching to be true."
+              exit 1
+            fi
+            ;;
+          *)
+            echo "::error::hutch-check-caching must be true or false."
+            exit 1
+            ;;
+        esac
+
         if [[ -z $DIRECTORY ]]; then
           echo "::error::directory is required."
           exit 1
@@ -79,6 +112,9 @@ runs:
         # Make the path absolute:
         [[ $DIRECTORY == /* ]] || DIRECTORY=$PWD/$DIRECTORY
 
+        # WatershipUp runs from the workspace, so a relative path needs no change.
+        [[ -z $HUTCH_CONFIG ]] || flags+=(--hutch-config="$HUTCH_CONFIG")
+
         venv=$(mktemp -d "$RUNNER_TEMP/watershipup-venv.XXXXXX")
         "$PYTHON" -I -m venv "$venv"
 
@@ -86,27 +122,28 @@ runs:
 
         "$bin/pip" install --disable-pip-version-check --no-cache-dir --no-deps --only-binary :all: --quiet --require-hashes -r "$GITHUB_ACTION_PATH/requirements.txt"
 
-        empty_dir=$(mktemp -d)
-        cd "$empty_dir"
-
+        # WatershipUp runs from the workspace, so that Hutch looks for its
+        # configuration there. It's run by its absolute path, from its own venv,
+        # so a file in the workspace can't stand in for it.
         report=$("$bin/watershipup" "${flags[@]}" --output=markdown --zone="$ZONE" -- "$DIRECTORY")
         echo "$report"
 
+        out_dir=$(mktemp -d)
         title="## $heading \`$ZONE\`"
-        printf '%s\n\n%s\n' "$title" "$report" > report.md
+        printf '%s\n\n%s\n' "$title" "$report" > "$out_dir/report.md"
 
         # Prints the report, or its title and the note $2 when it's over $1 bytes.
         fit() {
-          if (( $(wc -c < report.md) > $1 )); then
+          if (( $(wc -c < "$out_dir/report.md") > $1 )); then
             printf '%s\n\n%s\n' "$title" "$2"
           else
-            cat report.md
+            cat "$out_dir/report.md"
           fi
         }
 
         fit 1048576 "The report is too long for the job summary. See the log." >> "$GITHUB_STEP_SUMMARY"
-        fit 65536 "The report is too long for a comment. See the [workflow run]($RUN_URL)." > comment.md
-        echo "comment=$PWD/comment.md" >> "$GITHUB_OUTPUT"
+        fit 65536 "The report is too long for a comment. See the [workflow run]($RUN_URL)." > "$out_dir/comment.md"
+        echo "comment=$out_dir/comment.md" >> "$GITHUB_OUTPUT"
 
     - name: Comment on the pull request
       if: ${{ always() && inputs.pull-request }}
