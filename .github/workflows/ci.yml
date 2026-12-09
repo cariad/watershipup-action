@@ -77,6 +77,10 @@ jobs:
           mkdir site
           echo "Run $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT, on $RUNNER" > site/index.html
 
+          # Hutch's default configuration doesn't account for `.txt` files, so
+          # the caching check fails unless a configuration file adds them.
+          echo "User-agent: *" > site/robots.txt
+
       # The action must run only the `watershipup` that it installs, and the
       # standard library's `venv`, never a file of either name in the
       # workspace. These fakes fail the publish if the action runs them.
@@ -85,12 +89,44 @@ jobs:
           echo 'raise SystemExit("The action ran the workspace file named watershipup")' > watershipup
           echo 'raise SystemExit("The action imported the workspace file named venv.py")' > venv.py
 
+      # No configuration file is in the workspace yet, so Hutch uses its
+      # default configuration, which doesn't account for `robots.txt`.
+      - name: Check the caching with Hutch's default configuration
+        id: default-caching
+        continue-on-error: true
+        uses: $/
+        with:
+          directory: site
+          zone: ${{ vars.WATERSHIPUP_TEST_ZONE }}
+          password: ${{ secrets.WATERSHIPUP_TEST_READ_ONLY_PASSWORD }}
+          dry-run: true
+          hutch-check-caching: true
+          pull-request: ""
+
+      - name: Check that the caching check failed
+        env:
+          OUTCOME: ${{ steps.default-caching.outcome }}
+        run: |
+          if [[ $OUTCOME != failure ]]; then
+            echo "::error::The caching check passed, but Hutch's default configuration doesn't account for robots.txt."
+            exit 1
+          fi
+
+      # Hutch doesn't look in `hutch-test`, so the check passes only if the
+      # action passes this path.
+      - name: Write a Hutch configuration that accounts for every page
+        run: |
+          mkdir hutch-test
+          echo '{"mutable": ["html", "txt"]}' > hutch-test/hutch.json
+
       - name: Publish the page
         uses: $/
         with:
           directory: site
           zone: ${{ vars.WATERSHIPUP_TEST_ZONE }}
           password: ${{ secrets.WATERSHIPUP_TEST_PASSWORD }}
+          hutch-check-caching: true
+          hutch-config: hutch-test/hutch.json
           # On a push to `main`, comment on the pull request that was merged.
           pull-request: ${{ github.event.pull_request.number || 'merged' }}
 
@@ -110,6 +146,11 @@ jobs:
           echo "Changed" >> site/index.html
           echo "New" > "site/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$RUNNER.html"
 
+      # The dry run's caching check passes only if Hutch finds this file in the
+      # workspace by itself.
+      - name: Move the Hutch configuration to where Hutch looks for it
+        run: mv hutch-test/hutch.json hutch.json
+
       - name: Dry run the changed page
         uses: $/
         with:
@@ -117,6 +158,7 @@ jobs:
           zone: ${{ vars.WATERSHIPUP_TEST_ZONE }}
           password: ${{ secrets.WATERSHIPUP_TEST_READ_ONLY_PASSWORD }}
           dry-run: true
+          hutch-check-caching: true
           pull-request: ${{ github.event.pull_request.number || 'merged' }}
 
       - name: Check that the dry run published nothing

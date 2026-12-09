@@ -48,6 +48,24 @@ To see what a publish would upload and delete, without changing the zone, set `d
           dry-run: true
 ```
 
+## Caching check
+
+To check, before publishing, that [Hutch](https://github.com/cariad/hutch)'s configuration accounts for the caching of every file in the directory, set `hutch-check-caching` to `true`. If a file's extension isn't accounted for, the action writes Hutch's explanation to the step's log, publishes nothing and fails.
+
+The check uses Hutch's default configuration file. To use a different one, set `hutch-config` to its path:
+
+```yaml
+      - uses: cariad/watershipup-action@<commit> # <release>
+        with:
+          directory: public
+          hutch-check-caching: true
+          hutch-config: config/hutch.json
+          password: ${{ secrets.STORAGE_ZONE_PASSWORD }}
+          zone: example-zone
+```
+
+`hutch-config` needs `hutch-check-caching` to be `true`.
+
 ## Pull requests
 
 When the workflow runs for a pull request, the action also comments its report on the pull request, with a new comment for every run. To comment on a different pull request, set `pull-request` to its number, and to not comment, set it to an empty string. A run that fails, times out or is cancelled comments a link to the workflow run instead, and so does a report over GitHub's 65,536-character limit for a comment.
@@ -132,13 +150,15 @@ jobs:
 
 ## Inputs
 
-| Input          | Required | Description                                                                                                                                                                                             |
-| -------------- | -------- | -----------                                                                                                                                                                                             |
-| `directory`    | Yes      | The directory to publish.                                                                                                                                                                               |
-| `zone`         | Yes      | The name of the storage zone to publish to.                                                                                                                                                             |
-| `password`     | Yes      | The storage zone's read-write password, or its read-only password for a dry run. Pass it from a secret.                                                                                                 |
-| `dry-run`      | No       | `true` to only show what a publish would upload and delete, without changing the zone. Defaults to `false`.                                                                                             |
-| `pull-request` | No       | The number of the pull request to comment the report on, or `merged` for the pull request that was merged to make the workflow's commit. Empty to not comment. Defaults to the workflow's pull request. |
+| Input                 | Required | Description                                                                                                                                                                                             |
+| --------------------- | -------- | -----------                                                                                                                                                                                             |
+| `directory`           | Yes      | The directory to publish.                                                                                                                                                                               |
+| `dry-run`             | No       | `true` to only show what a publish would upload and delete, without changing the zone. Defaults to `false`.                                                                                             |
+| `hutch-check-caching` | No       | `true` to check, before publishing, that Hutch's configuration accounts for the caching of every file in the directory. Defaults to `false`.                                                            |
+| `hutch-config`        | No       | The path of Hutch's configuration file, for the caching check. Empty for Hutch to use its default. Defaults to empty.                                                                                   |
+| `password`            | Yes      | The storage zone's read-write password, or its read-only password for a dry run. Pass it from a secret.                                                                                                 |
+| `pull-request`        | No       | The number of the pull request to comment the report on, or `merged` for the pull request that was merged to make the workflow's commit. Empty to not comment. Defaults to the workflow's pull request. |
+| `zone`                | Yes      | The name of the storage zone to publish to.                                                                                                                                                             |
 
 ## Security
 
